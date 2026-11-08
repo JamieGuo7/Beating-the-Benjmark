@@ -10,9 +10,17 @@
 !/runs/*/backtests/**
 
 # Large Data files
-/data/raw/prices/esgu_ohlcv_daily.csv
-/data/raw/prices/esgu_ohlcv_daily.backup.csv
+/data/raw/prices/esgu_ohlcv_*.csv
+/data/raw/prices/esgu_ohlcv_*.partial
 /data/raw/prices/esgu_historical_2014_2026.csv
+
+# Earnings history - regenerable with python -m trader.data.sources.earnings
+/data/raw/earnings/
+
+# Trial downloads - regenerable from trials/sources/.
+/trials/data/**
+!/trials/data/*/
+!/trials/data/holdings/**
 
 # Models and plots
 /.tmp_models/
