@@ -4,7 +4,7 @@
 # Runs are written to runs/{FORECAST_NAME}_{VERSION_NAME}_{MODEL_NAME}/.
 # Bump VERSION_NAME whenever anything else in this file changes.
 
-FORECAST_NAME = "esgu_september_refresh"
+FORECAST_NAME = "esgu_november_refresh"
 VERSION_NAME = "v2"   # v1 baseline, v2 current, v3 reserved for pooled LSTM
 MODEL_NAME = "lstm"
 
@@ -28,7 +28,7 @@ TARGET_COL = (
 # Data
 # ---------------------------------------------------------------------------
 # Last bar the models may see. None = all data (live run); set a date to backtest.
-DATA_CUTOFF = None
+DATA_CUTOFF = "2025-10-31"
 
 # Price file to read, e.g. "2026-11-01". None = newest.
 PRICE_VINTAGE = None
