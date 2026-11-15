@@ -2,7 +2,6 @@ import numpy as np
 from sklearn.preprocessing import RobustScaler
 from sklearn.decomposition import PCA
 
-
 class BasePreprocessor:
     def fit_transform(self, X_train, y_train):
         raise NotImplementedError
@@ -12,8 +11,6 @@ class BasePreprocessor:
 
     def inverse_transform_y(self, y_scaled):
         raise NotImplementedError
-
-
 
 class SequencePreprocessor(BasePreprocessor):
     def __init__(self, window = 30, pca_variance = 0.95):
@@ -52,7 +49,7 @@ class SequencePreprocessor(BasePreprocessor):
         # Scale target
         y_train_scaled = self.scaler_y.fit_transform(y_train.reshape(-1, 1))
 
-        print(f"   PCA: {self.n_features_original} → {self.n_components} components")
+        print(f"   PCA: {self.n_features_original} -> {self.n_components} components")
         return X_train_scaled, y_train_scaled
 
     def transform(self, X, y=None):
@@ -87,7 +84,7 @@ class StandardPreprocessor(BasePreprocessor):
 
         if self.use_pca:
             X_scaled = self.pca.fit_transform(X_scaled)
-            print(f"   PCA: {X_train.shape[1]} → {X_scaled.shape[1]} components")
+            print(f"   PCA: {X_train.shape[1]} -> {X_scaled.shape[1]} components")
 
         y_scaled = self.scaler_y.fit_transform(y_train.reshape(-1, 1))
         return X_scaled, y_scaled

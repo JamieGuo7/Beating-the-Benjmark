@@ -1,240 +1,189 @@
-import pandas as pd
-import numpy as np
 import time
-import joblib
 from pathlib import Path
 
+import joblib
+import numpy as np
+import pandas as pd
+
 from trader.config import FORECAST_HORIZON_DAYS
-from trader.data.features import engineer_features
 from trader.data.preprocessing import SequencePreprocessor
 from trader.models.lstm import LSTMPredictor
 from trader.models.callbacks import create_callbacks
 from trader.evaluation.metrics import calculate_metrics
 from trader.evaluation.plots import plot_predictions
 
-pd.set_option('display.max_columns', None)
-pd.set_option('display.max_rows', 100)
+SPLITS = ("train", "val", "test")
+
+
+def calendar_split(panel, feature_cols, target_col, train_ratio, val_ratio):
+    """
+    The two dates every ticker in a run is split on: (val_start, test_start).
+
+    Ratios are of the whole panel's trading days, so every ticker shares the
+    same test period regardless of when it listed.
+    """
+    usable = panel.dropna(subset=list(feature_cols) + [target_col])
+    dates = usable['Date'].drop_duplicates().sort_values()
+    val_start = dates.iloc[int(len(dates) * train_ratio)]
+    test_start = dates.iloc[int(len(dates) * (train_ratio + val_ratio))]
+    return val_start, test_start
+
 
 class TickerModelTrainer:
-    def __init__(self, feature_cols, target_col, window=30, horizon=FORECAST_HORIZON_DAYS,
-                 epochs=100, batch_size=32, learning_rate=0.005,
-                 models_dir='../../models', plots_dir='../../plots'):
-        self.feature_cols = feature_cols
+    """Trains, evaluates and forecasts with one LSTM per ticker."""
+
+    def __init__(self, feature_cols, target_col, split_dates, models_dir=None, plots_dir=None,
+                 window=30, horizon=FORECAST_HORIZON_DAYS,
+                 epochs=100, batch_size=32, learning_rate=0.005):
+        self.feature_cols = list(feature_cols)
         self.target_col = target_col
+        self.split_dates = split_dates  # (val_start, test_start), from calendar_split
+        self.models_dir = models_dir
+        self.plots_dir = plots_dir
         self.window = window
         self.horizon = horizon  # must match the forward-return shift in engineer_features
         self.epochs = epochs
         self.batch_size = batch_size
         self.learning_rate = learning_rate
-        self.models_dir = models_dir
-        self.plots_dir = plots_dir
 
         self.preprocessor = None
         self.model = None
 
     def prepare_data(self, df_ticker):
         """
-        Engineer features and create sequences.
-        The function returns the X,y for the model.
-        It also returns df_ticker required for forecasting.
+        Build sequences for one ticker from a frame `engineer_panel` produced.
+
+        Returns X, y, the full frame (needed for the forecast, still has NaNs)
+        and the truncated frame the sequences were built from.
         """
+        df_full = (df_ticker.assign(Date=pd.to_datetime(df_ticker['Date']))
+                            .set_index('Date').sort_index())
 
-        # Remove the numerical index, set 'Date' as index.
-        df_ticker['Date'] = pd.to_datetime(df_ticker['Date'])
-        df_ticker = df_ticker.set_index('Date').sort_index()
+        missing = set(self.feature_cols + [self.target_col]) - set(df_full.columns)
+        if missing:
+            raise ValueError(f"Missing {sorted(missing)}; run the panel through engineer_panel first.")
+        if len(df_full) < 500:
+            raise ValueError(f"Insufficient data: {len(df_full)} rows")
 
-        print("[*] Engineering features...")
-        df_ticker = engineer_features(df_ticker)
+        df_truncated = df_full.dropna(subset=self.feature_cols + [self.target_col])
 
-        # Validate
-        if len(df_ticker) < 500:
-            raise ValueError(f"Insufficient data: {len(df_ticker)} rows")
-
-        df_ticker_truncated = df_ticker.dropna(subset=self.feature_cols + [self.target_col])
-
-        # Create sequences from truncated data (no errors)
-        X_raw = df_ticker_truncated[self.feature_cols].values
-        y_raw = df_ticker_truncated[self.target_col].values
-
-        print(f"[*] Data points: {len(df_ticker_truncated)}")
-
-        # Create preprocessor and sequences
         self.preprocessor = SequencePreprocessor(window=self.window)
-        X, y = self.preprocessor.create_sequences(X_raw, y_raw)
-
+        X, y = self.preprocessor.create_sequences(
+            df_truncated[self.feature_cols].values, df_truncated[self.target_col].values
+        )
         if len(X) < 100:
             raise ValueError(f"Too few sequences: {len(X)}")
 
-        print(f"[*] Sequences: {X.shape[0]}")
+        print(f"[*] {len(df_truncated)} rows -> {len(X)} sequences")
+        return X, y, df_full, df_truncated
 
-        # df_ticker still has all columns, and still has NaN's
-        return X, y, df_ticker, df_ticker_truncated
+    def split_data(self, X, y, df_full, df_truncated):
+        """
+        Split sequences on the run's two dates.
+        """
+        val_start, test_start = self.split_dates
 
-    def split_data(self, X, y, df_truncated, train_ratio=0.80, val_ratio=0.10):
-        dates = df_truncated.index[self.window - 1:]
+        first_bar = df_truncated.index[:len(X)]
+        label_start = df_truncated.index[self.window:]
+        last_bar = df_full.index[df_full.index.get_indexer(label_start) + self.horizon]
 
-        train_size = int(len(X) * train_ratio)
-        val_size = int(len(X) * val_ratio)
+        masks = {
+            "train": last_bar < val_start,
+            "val": (first_bar >= val_start) & (last_bar < test_start),
+            "test": first_bar >= test_start,
+        }
 
-        print(f"\n[i] Date Ranges:")
-        print(f"    Train: {dates[0].date()} to {dates[train_size - 1].date()}")
-        print(f"    Val:   {dates[train_size].date()} to {dates[train_size + val_size - 1].date()}")
-        print(f"    Test:  {dates[train_size + val_size].date()} to {dates[-1].date()}\n")
+        # Late listers have no train split, delisted tickers no test split.
+        # Fail by name so BatchTrainer skips the ticker and says why.
+        counts = {name: int(m.sum()) for name, m in masks.items()}
+        if counts["train"] < 100 or counts["val"] < 20 or counts["test"] < 20:
+            raise ValueError(
+                f"Not enough history to split on {val_start.date()} and "
+                f"{test_start.date()}: " + ", ".join(f"{k}={v}" for k, v in counts.items())
+            )
 
-        # Purge the last `horizon` samples of train and val: their labels are
-        # forward-looking by `horizon` days, so without this they'd be computed
-        # from prices that the very next split then sees as an input feature.
-        X_train = X[:train_size - self.horizon]
-        y_train = y[:train_size - self.horizon]
+        for name, m in masks.items():
+            print(f"   {name:5}: {first_bar[m][0].date()} to {last_bar[m][-1].date()}  ({counts[name]} sequences)")
 
-        X_val = X[train_size:train_size + val_size - self.horizon]
-        y_val = y[train_size:train_size + val_size - self.horizon]
-
-        X_test = X[train_size + val_size:]
-        y_test = y[train_size + val_size:]
-
-        print(f"   Train: {len(X_train)}, Val: {len(X_val)}, Test: {len(X_test)} (purged {self.horizon} samples at each boundary)")
-        return (X_train, y_train), (X_val, y_val), (X_test, y_test)
+        return tuple((X[m], y[m]) for m in masks.values())
 
     def train(self, ticker, df_ticker):
-        print(f"\n{'=' * 70}")
-        print(f"[>] Training model for: {ticker}")
-        print(f"{'=' * 70}")
+        print(f"\n{'=' * 70}\n[>] Training model for: {ticker}\n{'=' * 70}")
 
-        # Prepare data
         X, y, df_full, df_truncated = self.prepare_data(df_ticker)
+        splits = dict(zip(SPLITS, self.split_data(X, y, df_full, df_truncated)))
 
-        # Split
-        (X_train, y_train), (X_val, y_val), (X_test, y_test) = self.split_data(X, y, df_truncated)
+        # Fit scaling/PCA on train only, then apply it to every split.
+        scaled = {"train": self.preprocessor.fit_transform(*splits["train"])}
+        for name in ("val", "test"):
+            scaled[name] = self.preprocessor.transform(*splits[name])
 
-        # Preprocess
-        X_train_scaled, y_train_scaled = self.preprocessor.fit_transform(X_train, y_train)
-        X_val_scaled, y_val_scaled = self.preprocessor.transform(X_val, y_val)
-        X_test_scaled, y_test_scaled = self.preprocessor.transform(X_test, y_test)
-
-        # Save preprocessor (helpful for backtesting)
         preprocessor_dir = Path(self.models_dir) / "preprocessors"
         preprocessor_dir.mkdir(parents=True, exist_ok=True)
+        joblib.dump(self.preprocessor, preprocessor_dir / f"{ticker}_preprocessor.joblib")
 
-        preprocessor_path = preprocessor_dir / f"{ticker}_preprocessor.joblib"
-        joblib.dump(self.preprocessor, preprocessor_path)
-        print(f"[*] Saved preprocessor state to {preprocessor_path}")
+        X_train = scaled["train"][0]
+        self.model = LSTMPredictor((X_train.shape[1], X_train.shape[2]), self.learning_rate)
 
-        # Build model
-        input_shape = (X_train_scaled.shape[1], X_train_scaled.shape[2])
-        self.model = LSTMPredictor(input_shape, self.learning_rate)
-
-        # Train
-        print(f"[>] Training...", end='', flush=True)
-        start_time = time.time()
-
-        callbacks = create_callbacks(ticker, self.models_dir)
+        print("[>] Training...", end='', flush=True)
+        start = time.time()
         history = self.model.train(
-            X_train_scaled, y_train_scaled,
-            X_val_scaled, y_val_scaled,
+            *scaled["train"], *scaled["val"],
             epochs=self.epochs,
             batch_size=self.batch_size,
-            callbacks=callbacks
+            callbacks=create_callbacks(ticker, self.models_dir),
         )
-
-        elapsed = time.time() - start_time
         epochs_trained = len(history.history['loss'])
-        print(f" Done in {elapsed:.1f}s ({epochs_trained} epochs)")
+        print(f" done in {time.time() - start:.1f}s ({epochs_trained} epochs)")
 
-        # Evaluate
-        results = self.evaluate_and_visualise(
-            ticker, history,
-            X_train_scaled, y_train, y_train_scaled,
-            X_val_scaled, y_val, y_val_scaled,
-            X_test_scaled, y_test, y_test_scaled,
-            df_full
-        )
+        return self.evaluate_and_visualise(ticker, history, splits, scaled, df_full)
 
-        return results
+    def evaluate_and_visualise(self, ticker, history, splits, scaled, df_full):
+        """Metrics and plots for each split, plus the forward forecast."""
+        actual, predicted, results = {}, {}, {'ticker': ticker,
+                                               'epochs_trained': len(history.history['loss'])}
 
-    def evaluate_and_visualise(self, ticker, history,
-                                X_train_scaled, y_train, y_train_scaled,
-                                X_val_scaled, y_val, y_val_scaled,
-                                X_test_scaled, y_test, y_test_scaled,
-                                df_full):
-        # Get predictions
-        y_train_pred_scaled = self.model.predict(X_train_scaled)
-        y_val_pred_scaled = self.model.predict(X_val_scaled)
-        y_test_pred_scaled = self.model.predict(X_test_scaled)
+        for name in SPLITS:
+            actual[name] = splits[name][1]
+            predicted[name] = self.preprocessor.inverse_transform_y(
+                self.model.predict(scaled[name][0])
+            )
+            metrics = calculate_metrics(actual[name], predicted[name])
+            print(f"   {name:5} - R2: {metrics['r2']:.4f}, Dir Acc: {metrics['direction_accuracy']:.2f}%")
+            results[f'{name}_r2'] = metrics['r2']
+            results[f'{name}_rmse'] = metrics['rmse']
+            results[f'{name}_dir_acc'] = metrics['direction_accuracy']
 
-        # Inverse transform
-        y_train_pred = self.preprocessor.inverse_transform_y(y_train_pred_scaled)
-        y_val_pred = self.preprocessor.inverse_transform_y(y_val_pred_scaled)
-        y_test_pred = self.preprocessor.inverse_transform_y(y_test_pred_scaled)
-
-        # Calculate metrics
-        train_metrics = calculate_metrics(y_train, y_train_pred)
-        val_metrics = calculate_metrics(y_val, y_val_pred)
-        test_metrics = calculate_metrics(y_test, y_test_pred)
-
-        print(f"   Train - R²: {train_metrics['r2']:.4f}, Dir Acc: {train_metrics['direction_accuracy']:.2f}%")
-        print(f"   Val   - R²: {val_metrics['r2']:.4f}, Dir Acc: {val_metrics['direction_accuracy']:.2f}%")
-        print(f"   Test  - R²: {test_metrics['r2']:.4f}, Dir Acc: {test_metrics['direction_accuracy']:.2f}%")
-
-        # Visualise
-        print(f"[*] Creating visualisations...")
         plot_predictions(
             ticker,
-            y_train, y_train_pred,
-            y_val, y_val_pred,
-            y_test, y_test_pred,
+            actual["train"], predicted["train"],
+            actual["val"], predicted["val"],
+            actual["test"], predicted["test"],
             history,
             self.plots_dir,
         )
 
-        # Generate forecast
-        forecast_pct, forecast_target_date = self.generate_forecast(df_full)
-
-        print(f"   Forecast return: {forecast_pct:.2f}% for {forecast_target_date}")
-        return {
-            'ticker': ticker,
-            'epochs_trained': len(history.history['loss']),
-
-            # Training
-            'train_r2': train_metrics['r2'],
-            'train_rmse': train_metrics['rmse'],
-            'train_dir_acc': train_metrics['direction_accuracy'],
-
-            # Validation
-            'val_r2': val_metrics['r2'],
-            'val_rmse': val_metrics['rmse'],
-            'val_dir_acc': val_metrics['direction_accuracy'],
-
-            # Test
-            'test_r2': test_metrics['r2'],
-            'test_rmse': test_metrics['rmse'],
-            'test_dir_acc': test_metrics['direction_accuracy'],
-
-            # Output
-            'target_date': forecast_target_date,
-            'forecast_return': forecast_pct,
-        }
+        forecast_pct, target_date = self.generate_forecast(df_full)
+        print(f"   Forecast return: {forecast_pct:.2f}% for {target_date}")
+        results['target_date'] = target_date
+        results['forecast_return'] = forecast_pct
+        return results
 
     def generate_forecast(self, df_full):
-        df_inference = df_full.tail(self.window).copy()
+        """Predict the return `horizon` business days after the last bar."""
+        df_inference = df_full.tail(self.window)
         if len(df_inference) < self.window:
             return None, None
 
-        # Check for NaNs in FEATURES only (target is allowed to be NaN)
         nan_count = df_inference[self.feature_cols].isna().sum().sum()
-        if nan_count > 0:
+        if nan_count:
             print(f"   [!] {nan_count} NaN values in features!")
 
-        X_raw = df_inference[self.feature_cols].values
-        X_seq = X_raw.reshape(1, self.window, len(self.feature_cols))
-        X_scaled = self.preprocessor.transform(X_seq)
+        X_seq = df_inference[self.feature_cols].values.reshape(1, self.window, len(self.feature_cols))
+        forecast_log = self.preprocessor.inverse_transform_y(
+            self.model.predict(self.preprocessor.transform(X_seq))
+        )[0]
 
-        forecast_scaled = self.model.predict(X_scaled)
-        forecast_log = self.preprocessor.inverse_transform_y(forecast_scaled)[0]
         forecast_pct = (np.exp(forecast_log) - 1) * 100
-
-        forecast_target_date = df_inference.index[-1] + pd.offsets.BDay(self.horizon)
-
-        return forecast_pct, forecast_target_date.date()
-
-
+        target_date = df_inference.index[-1] + pd.offsets.BDay(self.horizon)
+        return forecast_pct, target_date.date()
