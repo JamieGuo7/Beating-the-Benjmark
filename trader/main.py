@@ -25,6 +25,14 @@ def git_state():
         return None, None
 
 
+def earnings_refreshed():
+    """Date the newest file under data/raw/earnings/ was written, or None."""
+    files = list((PROJECT_ROOT / "data" / "raw" / "earnings").glob("*.csv"))
+    if not files:
+        return None
+    return date.fromtimestamp(max(f.stat().st_mtime for f in files)).isoformat()
+
+
 def write_manifest(run_dir, trainer, price_path, data_start, data_cutoff, n_tickers, n_rows):
     """
     Record what produced this run, so its models can be loaded and checked later.
@@ -57,11 +65,14 @@ def write_manifest(run_dir, trainer, price_path, data_start, data_cutoff, n_tick
         "batch_size": trainer.batch_size,
         "learning_rate": trainer.learning_rate,
 
-        # Provenance. Backtests must start after data_cutoff (see backtesting/window.py).
+        # What data the run saw. Backtests must start after data_cutoff (see backtesting/backtest_window.py).
         "data_start": str(data_start),
         "data_cutoff": str(data_cutoff),
         "source_file": price_path.relative_to(PROJECT_ROOT).as_posix(),
         "source_bytes": price_path.stat().st_size,
+        # Earnings files are overwritten in place, so the newest file's date is
+        # the only record of which announcements ear_2d could have seen.
+        "earnings_refreshed": earnings_refreshed(),
         "n_tickers": n_tickers,
         "n_rows": int(n_rows),
         "commit": commit,
