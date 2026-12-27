@@ -1,0 +1,69 @@
+ticker,sector,source,yahoo_sector,date
+AFL,Financials,yahoo,Financial Services,2026-12-11
+AIZ,Financials,yahoo,Financial Services,2026-12-11
+AJG,Financials,yahoo,Financial Services,2026-12-11
+AKAM,Information Technology,yahoo,Technology,2026-12-11
+AMP,Financials,yahoo,Financial Services,2026-12-11
+AON,Financials,yahoo,Financial Services,2026-12-11
+APD,Materials,yahoo,Basic Materials,2026-12-11
+AVTR,Health Care,yahoo,Healthcare,2026-12-11
+BALL,Materials,override,Consumer Cyclical,2026-12-11
+BXP,Real Estate,yahoo,Real Estate,2026-12-11
+CAG,Consumer Staples,yahoo,Consumer Defensive,2026-12-11
+CCK,Materials,override,Consumer Cyclical,2026-12-11
+CLX,Consumer Staples,yahoo,Consumer Defensive,2026-12-11
+CMCSA,Communication,yahoo,Communication Services,2026-12-11
+CMS,Utilities,yahoo,Utilities,2026-12-11
+CNC,Health Care,yahoo,Healthcare,2026-12-11
+CNH,Industrials,yahoo,Industrials,2026-12-11
+COIN,Financials,yahoo,Financial Services,2026-12-11
+COO,Health Care,yahoo,Healthcare,2026-12-11
+CPB,Consumer Staples,yahoo,Consumer Defensive,2026-12-11
+CPRT,Industrials,yahoo,Industrials,2026-12-11
+D,Utilities,yahoo,Utilities,2026-12-11
+DT,Information Technology,yahoo,Technology,2026-12-11
+DXCM,Health Care,yahoo,Healthcare,2026-12-11
+EA,Communication,yahoo,Communication Services,2026-12-11
+EIX,Utilities,yahoo,Utilities,2026-12-11
+FBIN,Industrials,yahoo,Industrials,2026-12-11
+FDS,Financials,yahoo,Financial Services,2026-12-11
+FDX,Industrials,yahoo,Industrials,2026-12-11
+FICO,Information Technology,yahoo,Technology,2026-12-11
+FIS,Financials,override,Technology,2026-12-11
+FOX,Communication,yahoo,Communication Services,2026-12-11
+FTV,Industrials,override,Technology,2026-12-11
+GDDY,Information Technology,yahoo,Technology,2026-12-11
+HBAN,Financials,yahoo,Financial Services,2026-12-11
+HCA,Health Care,yahoo,Healthcare,2026-12-11
+HPQ,Information Technology,yahoo,Technology,2026-12-11
+HRL,Consumer Staples,yahoo,Consumer Defensive,2026-12-11
+HUBB,Industrials,yahoo,Industrials,2026-12-11
+HUBS,Information Technology,yahoo,Technology,2026-12-11
+IEX,Industrials,yahoo,Industrials,2026-12-11
+IT,Information Technology,yahoo,Technology,2026-12-11
+KKR,Financials,yahoo,Financial Services,2026-12-11
+KMX,Consumer Discretionary,yahoo,Consumer Cyclical,2026-12-11
+KVUE,Consumer Staples,yahoo,Consumer Defensive,2026-12-11
+LDOS,Industrials,override,Technology,2026-12-11
+LKQ,Consumer Discretionary,yahoo,Consumer Cyclical,2026-12-11
+LULU,Consumer Discretionary,yahoo,Consumer Cyclical,2026-12-11
+MKC,Consumer Staples,yahoo,Consumer Defensive,2026-12-11
+MLM,Materials,yahoo,Basic Materials,2026-12-11
+MOS,Materials,yahoo,Basic Materials,2026-12-11
+MSTR,Information Technology,yahoo,Technology,2026-12-11
+NTNX,Information Technology,yahoo,Technology,2026-12-11
+OC,Industrials,yahoo,Industrials,2026-12-11
+ODFL,Industrials,yahoo,Industrials,2026-12-11
+OVV,Energy,yahoo,Energy,2026-12-11
+PHM,Consumer Discretionary,yahoo,Consumer Cyclical,2026-12-11
+PNR,Industrials,yahoo,Industrials,2026-12-11
+POOL,Consumer Discretionary,override,Industrials,2026-12-11
+PTC,Information Technology,yahoo,Technology,2026-12-11
+SCHW,Financials,yahoo,Financial Services,2026-12-11
+TAP,Consumer Staples,yahoo,Consumer Defensive,2026-12-11
+TEAM,Information Technology,yahoo,Technology,2026-12-11
+TFC,Financials,yahoo,Financial Services,2026-12-11
+TRMB,Information Technology,yahoo,Technology,2026-12-11
+UPS,Industrials,yahoo,Industrials,2026-12-11
+WBD,Communication,yahoo,Communication Services,2026-12-11
+ZBH,Health Care,yahoo,Healthcare,2026-12-11
