@@ -17,10 +17,8 @@
 # Earnings history - regenerable with python -m trader.data.sources.earnings
 /data/raw/earnings/
 
-# Trial downloads - regenerable from trials/sources/.
-/trials/data/**
-!/trials/data/*/
-!/trials/data/holdings/**
+# Data source trials, kept local
+/trials/
 
 # Models and plots
 /.tmp_models/

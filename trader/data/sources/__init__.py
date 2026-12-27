@@ -1,8 +1,7 @@
 """
 Downloaders for data beyond constituent prices, one module per source.
 
-Each was promoted from `trials/` after passing its trial (see the log in
-`trials/README.md`). Nothing here runs on import. `python -m trader.data.collector`
+Nothing here runs on import. `python -m trader.data.collector`
 runs them all; each is also its own `python -m` entry point that writes under
 `data/raw/`.
 """
