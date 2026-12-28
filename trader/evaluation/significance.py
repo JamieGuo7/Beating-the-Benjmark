@@ -200,7 +200,7 @@ def deflated_sharpe_ratio(
 def effective_sample_size(n_obs: int, horizon: int) -> float:
     """
     We have many independent observations which overlap.
-    e.g. 350 daily readings of a 21-day return are worth about 350 / 21 = 17.
+    e.g. 272 daily readings of a 21-day return are worth about 272 / 21 = 13.
     """
     if horizon <= 1:
         return float(n_obs)
