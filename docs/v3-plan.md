@@ -1,107 +1,194 @@
-# v3 plan: pooled model
+# Plan: one model for all stocks
 
-Revised 11 Dec 2026. Papers: `research/pooled_lstm/`.
+This is the plan for the six-model test in the [README](../README.md). Our first approach trained a separate LSTM for each stock and whilst that allowed us to process each forecast carefully, it also resulted in overfitting since we had more parameters than data. 
 
-## Why
+## The question
 
-- v2 trained one LSTM per stock. On the held-out year it had no skill (IC −0.004).
-- One ridge trained on all stocks scored +0.041 on the same 11 dates, so the model was
-  the problem, not the year. (IC: how well the predicted ranking matches the real one.)
-- The papers say: train on all stocks together, rank everything within each day, keep
-  models small, add the sector, try a ranking loss, and leave out economic data.
-- Expect small effects. A tie with ridge is a fair result.
+We tried much simpler models such as ridge regression which performed better on the same held out period. It was trained on all the stocks together. So we wanted to know:
 
-## Fixed design
+- Is it better to train one model on every stock?
+- If so, does a neural network beat ridge?
 
-- **Stocks:** every stock ever seen in ESGU. This has survivorship bias, which every
-  result must say.
-- **Features:** fixed to `config.FEATURE_COLS`. Each is ranked within the day from -1 to
-  1, and missing values become 0. No per-stock scaling or PCA.
-- **Target:** the stock's rank that day by its return over the next 21 trading days,
-  from -1 to 1.
-- **Sector:** each sector becomes 2 learned numbers, added at the net's last layer.
-- **Neural nets:** an MLP (32 then 16 units) and an LSTM (32 units, last 21 days).
-  Dropout 0.1, Adam, average of 3 random starts. Training stops after 10 passes with no
-  improvement on the validation year. No hyperparameter search.
-- **Losses:** squared error, and ListNet (k = 5), which cares most about the top stocks.
-  The nets learn one day at a time. v2's `directional_loss` is dropped.
-- **Walk-forward:** retrain every year on all earlier years, use the year before the test
-  year for validation, then predict the test year. Test years end at `DATA_CUTOFF`
-  (2025-10-31).
-- **No overlap:** leave a 21-day gap between splits, so no target reaches into the next
-  one.
+## The models
 
-## The models (6 trained)
-
-| Name | Model | Loss |
+| Name | What it is | What it learns from |
 |---|---|---|
-| ridge | ridge on all stocks (the one to beat) | squared error |
-| LR | LightGBM trees (lambdarank) | ranking |
-| M-mse / M-list | MLP | squared error / ListNet |
-| L-mse / L-list | LSTM | squared error / ListNet |
+| ridge | Ridge regression. This is the one to beat. | Squared error |
+| LR | Decision trees (LightGBM) | Ranking |
+| M-mse | Small neural network (MLP) | Squared error |
+| M-list | Small neural network (MLP) | Ranking |
+| L-mse | LSTM that sees the last 21 days | Squared error |
+| L-list | LSTM that sees the last 21 days | Ranking |
 
-Two simple rules are scored for comparison, with no training: reversal (last month's
-losers) and momentum (the past year's winners, skipping the latest month).
+We also score two simple rules that involve no training:
 
-## Scoring (walk-forward only)
+- **Reversal:** last month's losers bounce back.
+- **Momentum:** the past year's winners keep winning.
 
-- **Main score:** average IC across the test dates, with a Newey-West t-stat, which allows
-  for results on nearby dates being related.
-- **Also report:** IC per year, % of dates above zero, turnover, and the top 10% minus the
-  bottom 10% after 15 bps fees.
-- **A model beats ridge** if its IC gain has p < 0.05 after the Holm correction, which
-  raises the bar because 5 models are being compared.
-- **Report how big a gap we could detect,** from how much ridge's IC varies by date.
-- **Finalist:** the model with the best IC, or two if two beat ridge.
+## What goes in and what comes out
 
-## Held-out year (once, after Jamie approves the finalist)
+- **In:**
+  - 10 features for each stock. Each one is ranked against the other stocks that day.
+  - The stock's sector. Only the neural networks get this.
+- **Out:**
+  - How the stock will rank against the others over the next 21 trading days.
 
-- Score the finalist and ridge on the 11 held-out dates, both retrained the same way. The
-  finalist is confirmed if its IC is at least ridge's.
-- Turn scores into Black-Litterman views with the Grinold-Kahn formula, replacing v2's
-  `calculate_omega`:
-  - expected return: Q = IC × σ × z
-  - uncertainty: Ω = σ²(1 − IC²)
-  - IC is the validation IC, halved to be cautious. σ is the stock's volatility and z its
-    score.
-- Backtest against ESGU and equal weight. Report net return, Sharpe, t-stat, deflated
-  Sharpe, drawdown and beta.
-- This year was already used to score v2, ridge and GBRT, so it is a second look, not a
-  clean test.
+## How we test it
 
-## Ground rules
+We use walk-forward validation. For instance, to predict 2019 we do this:
 
-- The plan is fixed before any training.
+1. Train on the years up to 2017.
+2. Validation on 2018. Take the model with the best performance on 2018.
+3. Predict 2019.
+
+Then we move forward a year and start again. This continues up to 2025.
+
+**We don't have much history.** 
+
+This is a weak spot of the test:
+
+- Our prices only start in 2014, and some features need a year of prices first.
+- So the first model trains on just three years (2015 to 2017).
+  - Each later model gets one more year. The last one trains on 2015 to 2023.
+- This may hold back the neural networks, because they usually need more data than ridge.
+- Going further back is also a problem
+  - Our stock list is recent, so older data would mostly cover companies we already know survived.
+
+## How we decide who wins
+
+- **Main score:**
+  - IC. It measures how closely the predicted ranking matches the real one.
+- **Beating ridge:**
+  - The gap has to be statistically significant (p < 0.05).
+  - We are comparing five models with ridge.
+  - More models means more chances to get lucky.
+  - So we raise the bar using a Holm correction.
+- **We also report:**
+  - The IC for each year.
+  - How much trading is needed.
+  - The gap between the top and bottom 10% of stocks.
+
+## The final test
+
+The best model gets one run on a held-out year from November 2025.
+
+- We turn its scores into a portfolio using Black-Litterman.
+- We compare that portfolio with:
+  - ESGU
+  - Holding every stock equally
+- The model is confirmed if its IC is at least as good as ridge's.
+
+We had already tested earlier models on this year, including a similar ridge model that did well. So this is not a perfectly clean test, because we had some idea of what to expect.
+
+## Testing rules
+
 - The held-out year isn't scored until the last step.
-- Every trained model goes in `docs/models_tried.md`. The deflated Sharpe uses its total.
-- Each run records the git commit and which files had uncommitted changes.
+- Every model we train goes in [`models_tried.md`](models_tried.md).
+- We use every stock we have ever seen in ESGU. Companies that left before we started collecting data are missing, so every result has to say so.
 
-## Details (fixed in step 2, in `trader/v3/spec.py`)
+## What we changed
 
-- **Data:** 349 stocks, 11 sectors, prices from `esgu_ohlcv_2026-12-11.csv`.
-- **Usable rows:** a stock counts on a day if it has every feature except `ear_2d`. Only
-  those rows are ranked.
-- **Cutoff:** targets ending after it are blanked when the data is built.
-- **Splits:** a date belongs to a split only if its next 21 days end inside that split.
-  Features look backward, so they may use earlier splits.
-- **Test dates:** 76 across 2019–2025, every 21st trading day from 1 January. The first
-  model trains on 2015–2017.
-- **Training and validation dates:** every 5th trading day. Models train on the training
-  years only. Validation is for deciding when to stop, and for the validation IC.
-- **LR:** average of 3 random starts, up to 500 trees, stopping after 50 with no
-  improvement.
-- **Beating ridge:** a one-sided test on the IC gain at each date, Holm-corrected over the
-  5 other models.
-- **Held-out dates:** the same 11 as the v2 backtest, 2025-11-03 to 2026-09-04.
-- **Models tried** starts at 1,714: every model trained on this data since v0.
-- **Deviation (12 Dec 2026, after seeing the held-out IC, before the backtest):**
-  Ω = τσ²(1 − IC²), with τ = 0.025. The original left out τ, so each view got only about
-  2% of the weight. See `trader/v3/views.py`.
+We made one change to the method. It came after we saw the held-out IC but before we ran the portfolio.
 
-## Steps
+- The formula required for Black Litterman for forecast confidence was missing a scaling term called τ.
+- Without it each forecast only got about 2% of the weight.
+- We added it back with τ = 0.025.
 
-1. **Data:** fill the 72 missing sectors and refresh the data. STOP.
-2. **Build:** `trader/v3/` and its tests. STOP for Jamie to commit.
-3. **Run** every model on walk-forward and report one table. STOP.
-4. **Held-out year** for the approved finalist. Write it up in `docs/results.md`, bad
-   results included.
+## What happened
+
+Ridge came out on top. The results are in the [README](../README.md#what-we-found).
+
+<details>
+<summary><b>Technical settings</b> (click to open)</summary>
+
+These are the exact settings. They live in `trader/v3/spec.py`.
+
+**Data**
+
+- **Stocks:**
+  - 349 stocks and 11 sectors.
+  - Prices come from `esgu_ohlcv_2026-12-11.csv`.
+  - A stock counts on a day if it has every feature except `ear_2d`.
+- **Features:**
+  - Fixed to `config.FEATURE_COLS`.
+  - Ranked within the day from -1 to 1.
+  - Missing values become 0.
+  - No per-stock scaling or PCA.
+  - No economic data.
+- **Target:**
+  - The 21-day forward return.
+  - Ranked within the day from -1 to 1.
+  - Blanked if it ends after `DATA_CUTOFF` (2025-10-31).
+
+**Splits**
+
+- **Testing:**
+  - 76 dates from 2019 to 2025.
+  - These are every 21st trading day from 1 January.
+- **Training and validation:**
+  - Every 5th trading day.
+  - The first model trains on 2015 to 2017 and the last on 2015 to 2023.
+
+**Models**
+
+- **Ridge:**
+  - Alpha = 1.0.
+- **Neural networks:**
+  - MLP: hidden layers of 32 and 16 units with ReLU.
+  - LSTM: one layer of 32 units with a sequence length of 21 days.
+  - Sector: 2-dimensional embedding, concatenated before the output layer.
+  - Dropout: 0.1
+  - Optimiser: Adam with a learning rate of 0.001.
+  - Batch: all the stocks on one day.
+  - Max epochs: 100
+  - Early stopping: patience = 10 on validation loss. The best weights are restored.
+  - Loss: MSE or ListNet (k = 5).
+- **LightGBM:**
+  - Objective: lambdarank with the target cut into 5 relevance grades.
+  - Trees: up to 500 with 15 leaves each and a learning rate of 0.05.
+  - Early stopping: patience = 50 rounds on the validation year.
+- **All models:**
+  - Seeds: 3 per model, with z-scored predictions averaged. Ridge needs only one fit.
+  - No hyperparameter search.
+  - v2's `directional_loss` is not used.
+
+**Scoring**
+
+- **IC:**
+  - We work out the IC on each test date and take the average.
+  - We use a Newey-West t-stat to check. It allows for nearby dates having similar results.
+- **Beating ridge:**
+  - We look at how much a model's IC improves on ridge's at each date.
+  - We compare five models with ridge, so we use a Holm correction.
+  - Ridge's IC moves around a lot, so we also say how big a gap we could actually spot.
+- **Top 10% minus bottom 10%:**
+  - We buy the top stocks, bet against the bottom ones and see what is left after 15 bps fees.
+- **Finalist:**
+  - The model with the best IC goes through.
+  - If multiple models have a higher IC than ridge, they go through.
+
+**Held-out year**
+
+- **Dates:**
+  - We test on 11 dates from 2025-11-03 to 2026-09-04.
+  - We picked the same dates as the v2 backtest so that we can compare them.
+- **Models:**
+  - We retrain the finalist and ridge in the same way to keep it fair.
+- **What we already knew:**
+  - On these dates v2 had an IC of −0.004 and the earlier ridge had +0.041.
+- **Portfolio Optimisation:**
+  - Black-Litterman needs a return for each stock and how unsure we are about it.
+  - We get both from the Grinold-Kahn formulas, which replace v2's `calculate_omega`.
+  - Expected return:
+    - Q = IC × σ × z
+    - A stock gets a bigger forecast if it scores well (z), if it moves a lot (σ) or if the model has been accurate (IC).
+    - We halve the validation IC to be cautious.
+  - Uncertainty:
+    - Ω = τσ²(1 − IC²)
+    - We are less sure about stocks that move a lot and more sure when the model has been accurate.
+- **Report:**
+  - Net return, drawdown, beta, Sharpe and its t-stat.
+  - We also report the deflated Sharpe, which asks if a good Sharpe could just come from trying lots of models.
+  - It uses the total in [`models_tried.md`](models_tried.md), which was 1,714 before v3.
+
+</details>
